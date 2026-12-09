@@ -15,12 +15,11 @@ Create Python argparse program
 positional arguments:
   program               Program name
 
-optional arguments:
+options:
   -h, --help            show this help message and exit
-  -n NAME, --name NAME  Name for docstring (default: Ken Youens-Clark)
-  -e EMAIL, --email EMAIL
-                        Email for docstring (default: kyclark@gmail.com)
-  -p PURPOSE, --purpose PURPOSE
+  -n, --name NAME       Name for docstring (default: kyclark)
+  -e, --email EMAIL     Email for docstring (default: kyclark@localhost)
+  -p, --purpose PURPOSE
                         Purpose for docstring (default: Rock the Casbah)
   -t, --write_test      Create basic test.py (default: False)
   -f, --force           Overwrite existing (default: False)
@@ -30,26 +29,28 @@ The only required argument is the "program" name:
 
 ```
 $ new.py foo.py
-Done, see new script "foo.py."
+Done, see new script "foo.py".
 ```
+
+Any hyphens in the file name are changed to underscores (e.g., `my-prog.py` becomes `my_prog.py`) so that the program can be imported by its tests.
 
 Now you will have a program that will accept the following parameters:
 
 ```
 $ ./foo.py -h
-usage: foo.py [-h] [-a str] [-i int] [-f FILE] [-o] str
+usage: foo.py [-h] [-s str] [-i int] [-f FILE] [-o] str
 
 Rock the Casbah
 
 positional arguments:
-  str                   A positional argument
+  str              A positional argument
 
-optional arguments:
-  -h, --help            show this help message and exit
-  -a str, --arg str     A named string argument (default: )
-  -i int, --int int     A named integer argument (default: 0)
-  -f FILE, --file FILE  A readable file (default: None)
-  -o, --on              A boolean flag (default: False)
+options:
+  -h, --help       show this help message and exit
+  -s, --str str    A named string argument (default: )
+  -i, --int int    A named integer argument (default: 0)
+  -f, --file FILE  A readable file (default: None)
+  -o, --on         A boolean flag (default: False)
 ```
 
 Edit the "get_args()" function to whatever your program's requirements may be.
@@ -67,15 +68,17 @@ If you do wish to overwrite the program, you can use the `-f|--force` flag:
 
 ```
 $ new.py foo.py -f
-Done, see new script "foo.py."
+Done, see new script "foo.py".
 ```
 
+By default, the name is your username and the email is your username at your computer's hostname.
 You can indicate the name and email address you wish to appear in the
 program's docstrings, or you can write a _~/.new.py_ configuration file
 with these parameters, e.g.:
 
 ```
 $ cat ~/.new.py
+# Lines starting with "#" are ignored
 name=Ken Youens-Clark
 email=kyclark@gmail.com
 purpose=Look out, you rock-and-rollers!
@@ -84,11 +87,12 @@ purpose=Look out, you rock-and-rollers!
 The `-p|--purpose` option will also become part of the program docstring/argparse documentation.
 You can also add a "purpose" option to your "~/.new.py" file to override the default "Rock the Casbah" value.
 
-Use the `-t|--test` option to create a "{prg}_test.py" file and a "Makefile":
+Use the `-t|--write_test` option to also create a "tests/{prg}_test.py" file and a "Makefile".
+Neither is overwritten if it already exists, even with `--force`:
 
 ```
 $ new.py -t foo.py
-Done, see new script "foo.py."
+Done, see new script "foo.py".
 ```
 
 Now you should have the following files:
@@ -100,11 +104,11 @@ $ find . -type f
 ./foo.py
 ```
 
-You can run "make test" to execute "python3 -m pytest -xv":
+You can run "make test" to execute "python3 -m pytest -xv --flake8 --pylint".
+This needs the `pytest`, `pytest-flake8`, and `pytest-pylint` packages; without the plugins, run "python3 -m pytest -xv" instead:
 
 ```
-$ make test
-python3 -m pytest -xv
+$ python3 -m pytest -xv
 ============================= test session starts ==============================
 ...
 
@@ -112,19 +116,27 @@ tests/foo_test.py::test_exists PASSED                                    [ 33%]
 tests/foo_test.py::test_usage PASSED                                     [ 66%]
 tests/foo_test.py::test_ok PASSED                                        [100%]
 
-============================== 3 passed in 0.27s ===============================
+============================== 3 passed in 0.12s ===============================
 ```
 
 ## Installation
 
-You can copy the `new.py` program to any directory currently in your `$PATH`.
-It's common to place programs into a directory like `/usr/local/bin`, but this often will require root priviliges.
-A common workaround is to create a writable directory in your `$HOME` where you can place programs.
-I like to use `$HOME/.local` as the "prefix" for local software installations.
-This means that `$HOME/.local/bin` will usually the be location where binaries will be placed; therefore I will add this to my `.bash_profile` (or `.bashrc`) file:
+Install from PyPI with [uv](https://docs.astral.sh/uv/) (or `pipx install new-py`):
 
 ```
-export PATH=$HOME/.local/bin:$PATH
+$ uv tool install new-py
+```
+
+This puts the `new.py` command into `~/.local/bin`, which should be in your `$PATH`.
+
+## Development
+
+The tests and linters run with uv:
+
+```
+$ make test     # uv run pytest -xv
+$ make lint     # flake8 and pylint
+$ make install  # install this checkout as the new.py command
 ```
 
 ## Author

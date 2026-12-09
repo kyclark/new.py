@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Author : Ken Youens-Clark <kyclark@gmail.com>
 Purpose: Python program to write a Python program
@@ -6,19 +5,18 @@ Purpose: Python program to write a Python program
 
 import argparse
 import os
-import platform
-import re
-import subprocess
+import socket
 import sys
 from datetime import date
 from pathlib import Path
+from string import Template
 from typing import NamedTuple, Optional, TextIO
 
 
 class Args(NamedTuple):
     """Command-line arguments"""
 
-    program: str
+    program: Path
     name: str
     email: str
     purpose: str
@@ -36,12 +34,14 @@ def get_args() -> Args:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    rc_file = os.path.join(str(Path.home()), ".new.py")
-    defaults = get_defaults(
-        open(rc_file) if os.path.isfile(rc_file) else None
-    )
-    username = os.getenv("USER") or "Anonymous"
-    hostname = os.getenv("HOSTNAME") or "localhost"
+    rc_file = Path.home() / ".new.py"
+    defaults = {}
+    if rc_file.is_file():
+        with open(rc_file, encoding="utf-8") as file_handle:
+            defaults = get_defaults(file_handle)
+
+    username = os.getenv("USER") or os.getenv("USERNAME") or "Anonymous"
+    hostname = socket.gethostname() or "localhost"
 
     parser.add_argument("program", help="Program name", type=str)
 
@@ -79,13 +79,16 @@ def get_args() -> Args:
 
     args = parser.parse_args()
 
-    args.program = args.program.strip().replace("-", "_")
-
-    if not args.program:
+    program = Path(args.program.strip())
+    if not program.name or program.is_dir():
         parser.error(f'Not a usable filename "{args.program}"')
 
+    # Hyphens are not allowed in module names, so the tests could not
+    # import the program. Change only the file name, not its directory.
+    program = program.with_name(program.name.replace("-", "_"))
+
     return Args(
-        program=args.program,
+        program=program,
         name=args.name,
         email=args.email,
         purpose=args.purpose,
@@ -101,75 +104,123 @@ def main() -> None:
     args = get_args()
     program = args.program
 
-    if os.path.isfile(program) and not args.overwrite:
-        answer = input(f'"{program}" exists.  Overwrite? [yN] ')
+    if program.is_file() and not args.overwrite:
+        try:
+            answer = input(f'"{program}" exists.  Overwrite? [yN] ')
+        except EOFError:
+            answer = ""
         if not answer.lower().startswith("y"):
             sys.exit("Will not overwrite. Bye!")
 
-    print(body(args), file=open(program, "wt"), end="")
-
-    if platform.system() != "Windows":
-        subprocess.run(["chmod", "+x", program], check=True)
+    program.write_text(body(args), encoding="utf-8")
+    program.chmod(program.stat().st_mode | 0o111)
 
     if args.write_test:
-        test_dir = os.path.join(os.getcwd(), "tests")
-        if not os.path.isdir(test_dir):
-            os.makedirs(test_dir)
+        test_dir = Path("tests")
+        test_dir.mkdir(exist_ok=True)
 
-        basename = os.path.splitext(args.program)[0] + "_test.py"
-        test_file = os.path.join(test_dir, basename)
-        if os.path.isfile(test_file):
+        test_file = test_dir / f"{program.stem}_test.py"
+        if test_file.is_file():
             print(f'Will not overwrite "{test_file}"!')
         else:
-            print(text_test(args.program), file=open(test_file, "wt"))
+            test_file.write_text(text_test(program), encoding="utf-8")
 
-        makefile_text = [
-            ".PHONY: test",
-            "",
-            "test:",
-            "\tpython3 -m pytest -xv --flake8 --pylint",
-        ]
-        makefile = "Makefile"
-        if os.path.isfile(makefile):
+        makefile = Path("Makefile")
+        if makefile.is_file():
             print(f'Will not overwrite "{makefile}"!')
         else:
-            print("\n".join(makefile_text), file=open("Makefile", "wt"))
+            makefile.write_text(MAKEFILE, encoding="utf-8")
 
     print(f'Done, see new script "{program}".')
+
+
+# --------------------------------------------------
+def docstring_safe(value: str) -> str:
+    """Make a value safe to put inside a triple-quoted docstring"""
+
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"""', '\\"\\"\\"')
+        .replace("\n", " ")
+    )
 
 
 # --------------------------------------------------
 def body(args: Args) -> str:
     """The program template"""
 
-    today = str(date.today())
+    author = docstring_safe(args.name)
+    if args.email:
+        author += f" <{docstring_safe(args.email)}>"
 
-    return f"""#!/usr/bin/env python3
-\"\"\"
-Author : {args.name}{" <" + args.email + ">" if args.email else ""}
-Date   : {today}
-Purpose: {args.purpose}
-\"\"\"
+    return PROGRAM.substitute(
+        author=author,
+        date=date.today(),
+        purpose=docstring_safe(args.purpose),
+        # repr() writes a correctly quoted and escaped string literal
+        description=repr(args.purpose),
+    )
+
+
+# --------------------------------------------------
+def text_test(program: Path) -> str:
+    """Template for test.py"""
+
+    path = program.as_posix()
+    if not program.is_absolute():
+        path = f"./{path}"
+
+    return TEST.substitute(program=repr(path))
+
+
+# --------------------------------------------------
+def get_defaults(file_handle: Optional[TextIO]) -> dict[str, str]:
+    """Get defaults from ~/.new.py: "key=value" lines, "#" for comments"""
+
+    defaults = {}
+    if file_handle:
+        for line in file_handle:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+
+            key, val = map(str.strip, line.split("=", 1))
+            if key and val:
+                defaults[key] = val
+
+    return defaults
+
+
+# The templates use string.Template ($name placeholders) so that the
+# braces in the generated code need no escaping.
+PROGRAM = Template('''\
+#!/usr/bin/env python3
+"""
+Author : $author
+Date   : $date
+Purpose: $purpose
+"""
 
 import argparse
-from typing import NamedTuple, TextIO
+from pathlib import Path
+from typing import NamedTuple, Optional
 
 
 class Args(NamedTuple):
-    \"\"\" Command-line arguments \"\"\"
+    """ Command-line arguments """
     positional: str
     string_arg: str
     int_arg: int
-    file: TextIO
+    file: Optional[Path]
     on: bool
 
 
 # --------------------------------------------------
 def get_args() -> Args:
-    \"\"\" Get command-line arguments \"\"\"
+    """ Get command-line arguments """
 
     parser = argparse.ArgumentParser(
-        description="{args.purpose}",
+        description=$description,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument("positional",
@@ -194,7 +245,7 @@ def get_args() -> Args:
                         "--file",
                         help="A readable file",
                         metavar="FILE",
-                        type=argparse.FileType("rt"),
+                        type=Path,
                         default=None)
 
     parser.add_argument("-o",
@@ -203,6 +254,9 @@ def get_args() -> Args:
                         action="store_true")
 
     args = parser.parse_args()
+
+    if args.file and not args.file.is_file():
+        parser.error(f'No such file: "{args.file}"')
 
     return Args(positional=args.positional,
                 string_arg=args.str,
@@ -213,7 +267,7 @@ def get_args() -> Args:
 
 # --------------------------------------------------
 def main() -> None:
-    \"\"\" Make a jazz noise here \"\"\"
+    """ Make a jazz noise here """
 
     args = get_args()
     str_arg = args.string_arg
@@ -222,78 +276,64 @@ def main() -> None:
     flag_arg = args.on
     pos_arg = args.positional
 
-    print(f'str_arg = "{{str_arg}}"')
-    print(f'int_arg = "{{int_arg}}"')
-    print('file_arg = "{{}}"'.format(file_arg.name if file_arg else ''))
-    print(f'flag_arg = "{{flag_arg}}"')
-    print(f'positional = "{{pos_arg}}"')
+    print(f'str_arg = "{str_arg}"')
+    print(f'int_arg = "{int_arg}"')
+    print(f'file_arg = "{file_arg or ""}"')
+    print(f'flag_arg = "{flag_arg}"')
+    print(f'positional = "{pos_arg}"')
 
-    for line in args.file:
-        print(line, end="")
+    if file_arg:
+        with open(file_arg, encoding="utf-8") as file_handle:
+            for line in file_handle:
+                print(line, end="")
 
 
 # --------------------------------------------------
 if __name__ == "__main__":
     main()
-"""
+''')
 
-
-# --------------------------------------------------
-def text_test(prg) -> str:
-    """Template for test.py"""
-
-    tmpl = """\
-\"\"\" Tests \"\"\"
+TEST = Template('''\
+""" Tests """
 
 import os
 from subprocess import getstatusoutput
 
-PRG = "./{}"
+PRG = $program
 
 
 # --------------------------------------------------
 def test_exists():
-    \"\"\" Program exists \"\"\"
+    """ Program exists """
 
     assert os.path.isfile(PRG)
 
 
 # --------------------------------------------------
 def test_usage():
-    \"\"\" Usage \"\"\"
+    """ Usage """
 
     for flag in ["-h", "--help"]:
-        retval, out = getstatusoutput(f"{{PRG}} {{flag}}")
+        retval, out = getstatusoutput(f"{PRG} {flag}")
         assert retval == 0
         assert out.lower().startswith("usage")
 
 
 # --------------------------------------------------
 def test_ok():
-    \"\"\" OK \"\"\"
+    """ OK """
 
-    retval, out = getstatusoutput(f"{{PRG}} foo")
+    retval, out = getstatusoutput(f"{PRG} foo")
     assert retval == 0
     assert out.splitlines()[-1] == 'positional = "foo"'
-    """
+''')
 
-    return tmpl.rstrip().format(prg)
+MAKEFILE = """\
+.PHONY: test
 
-
-# --------------------------------------------------
-def get_defaults(file_handle: Optional[TextIO]):
-    """Get defaults from ~/.new.py"""
-
-    defaults = {}
-    if file_handle:
-        for line in file_handle:
-            match = re.match("([^=]+)=([^=]+)", line)
-            if match:
-                key, val = map(str.strip, match.groups())
-                if key and val:
-                    defaults[key] = val
-
-    return defaults
+test:
+\tpython3 -m pytest -xv --flake8 --pylint
+"""
 
 
 # --------------------------------------------------

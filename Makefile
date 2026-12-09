@@ -1,7 +1,11 @@
-.PHONY: test install
+.PHONY: test lint install
 
 test:
-	python3 -m pytest -xv --flake8 --pylint
+	uv run pytest -xv
+
+lint:
+	uv run flake8 src tests
+	uv run pylint src tests
 
 install:
-	python3 -m pip install -r requirements.txt
+	uv tool install --force .
