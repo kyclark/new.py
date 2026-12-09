@@ -139,6 +139,9 @@ $ make lint     # flake8 and pylint
 $ make install  # install this checkout as the new.py command
 ```
 
+GitHub Actions runs the same tests and linters on every push and pull request.
+See [RELEASING.md](RELEASING.md) for how to publish a new version to PyPI.
+
 ## Author
 
 Ken Youens-Clark <kyclark@gmail.com>

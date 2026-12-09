@@ -1,0 +1,52 @@
+# Publishes new-py to PyPI when a vX.Y.Z tag is pushed. Uses PyPI
+# trusted publishing, so no API token is stored. See RELEASING.md.
+name: PyPI
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Stop before anything else if the tag and pyproject.toml disagree:
+  # a version can never be re-uploaded to PyPI.
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches pyproject.toml
+        run: .github/check-version.sh "${GITHUB_REF_NAME#v}"
+
+  test:
+    needs: check-version
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Build wheel and sdist
+        run: uv build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    # Must match the environment named in the PyPI trusted publisher.
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
